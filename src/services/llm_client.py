@@ -7,6 +7,7 @@ import logging
 import os
 from typing import Optional, Dict, Any
 from src.config import config
+from fastapi import HTTPException
 
 # Системный промт повара с учетом интервью
 СИСТЕМНЫЙ_ПРОМТ_ПОВАРА = """Ты — опытный шеф-повар и нутрициолог.
@@ -117,6 +118,14 @@ class LLMClient:
                         headers=self.headers,
                         json=payload,
                     )
+                    # Детальная обработка ошибок
+                    if response.status_code >= 400:
+                        error_text = response.text
+                        logger.error(f"[LLM] HTTP {response.status_code}: {error_text}")
+                        raise HTTPException(
+                            status_code=502,
+                            detail=f"Ошибка нейросети (HTTP {response.status_code}): {error_text}"
+                        )
                     response.raise_for_status()
                     result = response.json()
                     elapsed = time.time() - start_time
