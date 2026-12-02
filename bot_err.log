@@ -2,15 +2,6 @@ INFO:aiogram.dispatcher:Start polling
 INFO:aiogram.dispatcher:Run polling for bot @lichnyi_shef_bot id=8937224037 - 'личный повар'
 ERROR:aiogram.dispatcher:Failed to fetch updates - TelegramNetworkError: HTTP Client says - ServerDisconnectedError: Server disconnected
 WARNING:aiogram.dispatcher:Sleep for 1.000000 seconds and try again... (tryings = 0, bot id = 8937224037)
-INFO:aiogram.dispatcher:Connection established (tryings = 1, bot id = 8937224037)
-ERROR:aiogram.dispatcher:Failed to fetch updates - TelegramNetworkError: HTTP Client says - ServerDisconnectedError: Server disconnected
-WARNING:aiogram.dispatcher:Sleep for 1.000000 seconds and try again... (tryings = 0, bot id = 8937224037)
-INFO:aiogram.dispatcher:Connection established (tryings = 1, bot id = 8937224037)
-INFO:aiogram.event:Update id=741595700 is handled. Duration 422 ms by bot id=8937224037
-INFO:aiogram.event:Update id=741595701 is handled. Duration 233 ms by bot id=8937224037
-ERROR:aiogram.dispatcher:Failed to fetch updates - TelegramNetworkError: HTTP Client says - ServerDisconnectedError: Server disconnected
-WARNING:aiogram.dispatcher:Sleep for 1.000000 seconds and try again... (tryings = 0, bot id = 8937224037)
-INFO:aiogram.dispatcher:Connection established (tryings = 1, bot id = 8937224037)
-ERROR:aiogram.dispatcher:Failed to fetch updates - TelegramNetworkError: HTTP Client says - ServerDisconnectedError: Server disconnected
-WARNING:aiogram.dispatcher:Sleep for 1.000000 seconds and try again... (tryings = 0, bot id = 8937224037)
-INFO:aiogram.dispatcher:Connection established (tryings = 1, bot id = 8937224037)
+ERROR:aiogram.dispatcher:Failed to fetch updates - TelegramNetworkError: HTTP Client says - ClientOSError: 
+WARNING:aiogram.dispatcher:Sleep for 1.361626 seconds and try again... (tryings = 1, bot id = 8937224037)
+INFO:aiogram.dispatcher:Connection established (tryings = 2, bot id = 8937224037)

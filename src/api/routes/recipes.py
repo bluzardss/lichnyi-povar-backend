@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Form
 from src.api.dependencies.auth import get_current_user
+from src.services.llm_client import LLMClient
 from typing import List, Optional
 from pydantic import BaseModel
 import json
@@ -37,8 +38,6 @@ class RecipeResponse(RecipeBase):
     class Config:
         orm_mode = True
 
-# Временное хранилище для MVP (в дальнейшем заменить на базу данных)
-fake_recipes_db = {}
 
 def transform_recipe_to_russian(recipe: dict) -> dict:
     """Transform internal English field names to Russian for frontend."""
@@ -78,9 +77,9 @@ def transform_recipe_to_russian(recipe: dict) -> dict:
         "пищевая_ценность": {
             "калории_всего": recipe["nutrition"].get("calories", 0) * recipe["servings"],
             "калории_на_порцию": recipe["nutrition"].get("calories", 0),
-            "белки_всего_г": recipe["nutrition"].get("proteins", 0) * recipe["servings"],
+            "белки_всело_г": recipe["nutrition"].get("proteins", 0) * recipe["servings"],
             "жиры_всело_г": recipe["nutrition"].get("fats", 0) * recipe["servings"],
-            "углеводы_всего_г": recipe["nutrition"].get("carbs", 0) * recipe["servings"],
+            "углеводы_всело_г": recipe["nutrition"].get("carbs", 0) * recipe["servings"],
             "белки_на_порцию_г": recipe["nutrition"].get("proteins", 0),
             "жиры_на_порцию_г": recipe["nutrition"].get("fats", 0),
             "углеводы_на_порцию_г": recipe["nutrition"].get("carbs", 0),
@@ -93,6 +92,7 @@ def transform_recipe_to_russian(recipe: dict) -> dict:
         "рекомендация_подачи": recipe.get("serving_suggestion", ""),
         "image_prompt": recipe.get("image_prompt", ""),
     }
+
 
 @router.post("/analyze-dish")
 async def analyze_dish(
@@ -107,38 +107,38 @@ async def analyze_dish(
     Анализировать блюдо по тексту и/или фото и вернуть рецепт.
     Параметры из интервью (опционально, для Mini App используются дефолты).
     """
-    # Для MVP возвращаем демо-рецепт
-    recipe_id = len(fake_recipes_db) + 1
-    recipe_data = {
-        "id": recipe_id,
-        "user_id": current_user["id"],
-        "name": "Анализ блюда",
-        "description": f"Рецепт на основе: {text[:50]}...",
-        "cooking_time": 30,
-        "difficulty": "Средняя",
-        "servings": servings,
-        "cuisine": cuisine,
-        "ingredients": [
-            {"name": "Ингредиент 1", "amount": "100 г", "calories": 100, "proteins": 5, "fats": 3, "carbs": 10, "mandatory": True},
-            {"name": "Ингредиент 2", "amount": "50 г", "calories": 50, "proteins": 2, "fats": 1, "carbs": 5, "mandatory": True},
-        ],
-        "steps": [
-            {"number": 1, "text": "Подготовьте ингредиенты", "duration_seconds": 300},
-            {"number": 2, "text": "Приготовьте блюдо", "duration_seconds": 1200},
-        ],
-        "nutrition": {
-            "calories": 150,
-            "proteins": 7,
-            "fats": 4,
-            "carbs": 15
-        },
-        "chef_tip": "Совет шефа: добавьте специи по вкусу",
-        "serving_suggestion": "Подавайте горчим",
-        "image_prompt": "Delicious homemade dish",
-        "created_at": "2026-11-07T00:00:00Z"
-    }
-    fake_recipes_db[recipe_id] = recipe_data
-    return transform_recipe_to_russian(fake_recipes_db[recipe_id])
+    # Читаем изображение если есть
+    image_bytes = None
+    if image:
+        image_bytes = await image.read()
+    
+    # Вызываем реальный LLM
+    llm_client = LLMClient()
+    try:
+        recipe = await llm_client.analyze_dish(
+            text=text,
+            image_bytes=image_bytes,
+            servings=servings,
+            cuisine=cuisine,
+            preferences=preferences
+        )
+    except Exception as e:
+        # Логируем ошибку и возвращаем 500
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(f"[LLM] Failed to generate recipe: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Ошибка генерации рецепта нейросетью: {str(e)}"
+        )
+    
+    # Добавляем ID пользователя и созданное время
+    recipe["user_id"] = current_user["id"]
+    from datetime import datetime
+    recipe["created_at"] = datetime.utcnow().isoformat() + "Z"
+    
+    return transform_recipe_to_russian(recipe)
+
 
 @router.post("/", response_model=RecipeResponse)
 async def create_recipe(
@@ -149,16 +149,15 @@ async def create_recipe(
     Сохранить новый рецепт для пользователя.
     """
     # В реальном приложении: сохранить в базу данных и вернуть сохраненный объект
-    # Здесь используем временное хранилище
-    recipe_id = len(fake_recipes_db) + 1
+    # Здесь просто возвращаем преобразованный рецепт
     recipe_data = recipe.dict()
     recipe_data.update({
-        "id": recipe_id,
+        "id": 0,  # будет присвоен БД
         "user_id": current_user["id"],
         "created_at": "2026-10-16T00:00:00Z"  # placeholder
     })
-    fake_recipes_db[recipe_id] = recipe_data
     return transform_recipe_to_russian(recipe_data)
+
 
 @router.get("/")
 async def get_user_recipes(
@@ -169,15 +168,10 @@ async def get_user_recipes(
     """
     Получить список рецептов текущего пользователя с пагинацией.
     """
-    # Фильтруем рецепты по user_id
-    user_recipes = [
-        recipe for recipe in fake_recipes_db.values()
-        if recipe["user_id"] == current_user["id"]
-    ]
-    # Сортируем по дате создания (новые первыми)
-    user_recipes.sort(key=lambda x: x["created_at"], reverse=True)
-    # Transform to Russian field names
-    return [transform_recipe_to_russian(r) for r in user_recipes[offset:offset + limit]]
+    # TODO: реализовать через БД
+    # Пока возвращаем пустой список
+    return []
+
 
 @router.get("/{recipe_id}")
 async def get_recipe(
@@ -187,12 +181,9 @@ async def get_recipe(
     """
     Получить рецепт по ID, если он принадлежит текущему пользователю.
     """
-    recipe = fake_recipes_db.get(recipe_id)
-    if not recipe:
-        raise HTTPException(status_code=404, detail="Recipe not found")
-    if recipe["user_id"] != current_user["id"]:
-        raise HTTPException(status_code=403, detail="Not enough permissions")
-    return transform_recipe_to_russian(recipe)
+    # TODO: реализовать через БД
+    raise HTTPException(status_code=404, detail="Recipe not found")
+
 
 @router.delete("/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_recipe(
@@ -202,19 +193,5 @@ async def delete_recipe(
     """
     Удалить рецепт по ID, если он принадлежит текущему пользователю.
     """
-    recipe = fake_recipes_db.get(recipe_id)
-    if not recipe:
-        raise HTTPException(status_code=404, detail="Recipe not found")
-    if recipe["user_id"] != current_user["id"]:
-        raise HTTPException(status_code=403, detail="Not enough permissions")
-    del fake_recipes_db[recipe_id]
-    return None
-
-# Очистка базы при старте (для разработки)
-def clear_database():
-    """Очищает временное хранилище рецептов."""
-    global fake_recipes_db
-    fake_recipes_db.clear()
-
-# Вызываем при импорте модуля для очистки при перезапуске сервера
-clear_database()
+    # TODO: реализовать через БД
+    raise HTTPException(status_code=404, detail="Recipe not found")
