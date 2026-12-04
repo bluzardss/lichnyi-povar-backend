@@ -1,3 +1,0 @@
-DEBUG: Using token: 8937224037:AAHPpCSTw2RJtdpuh41aYGeg9vc24OSK3nI
-DEBUG: ProxySession._connector_init = {'host': '127.0.0.1', 'port': 10808, 'ssl': False, 'limit': 100, 'ttl_dns_cache': 3600}
-DEBUG: Created SOCKS5 proxy session
