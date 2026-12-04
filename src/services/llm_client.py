@@ -21,7 +21,7 @@ image_prompt — на английском.
     "калории_итого", "белки_итого_г", "жиры_итого_г", "углеводы_итого_г"}],
   "шаги": [{"номер", "текст", "длительность_секунд", "подсказка"}],
   "пищевая_ценность": {
-    "калории_всего", "калории_на_порцию",
+    "калории_всело", "калории_на_порцию",
     "белки_всело_г", "жиры_всело_г", "углеводы_всело_г",
     "белки_на_порцию_г", "жиры_на_порцию_г", "углеводы_на_порцию_г",
     "процент_белков", "процент_жиров", "процент_углеводов",
@@ -48,6 +48,13 @@ image_prompt — на английском.
 Кухня влияет на специи, соусы, методики приготовления."""
 
 logger = logging.getLogger(__name__)
+
+# Фоллбэк-модели (быстрые бесплатные)
+FALLBACK_MODELS = [
+    "meta-llama/llama-3.1-8b-instruct:free",
+    "google/gemma-2-9b-it:free",
+    "mistralai/mistral-7b-instruct:free",
+]
 
 def clean_json_response(text: str) -> str:
     """Очищает ответ модели от markdown-разметки и лишнего текста."""
@@ -88,14 +95,14 @@ class LLMClient:
     def __init__(self):
         self.base_url = config.LLM_BASE_URL.rstrip("/")
         self.api_key = config.LLM_API_KEY
-        self.model = config.LLM_MODEL
+        self.primary_model = config.LLM_MODEL
+        self.fallback_models = FALLBACK_MODELS
         self.headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        # Отключаем прокси для localhost (Ollama)
-        # trust_env=False отключает использование системных переменных HTTP_PROXY/HTTPS_PROXY
-        self.timeout = httpx.Timeout(120.0, connect=10.0)
+        # Увеличенный таймаут для Nemotron 550B (180 сек)
+        self.timeout = httpx.Timeout(180.0, connect=10.0)
         self.max_retries = 1
 
     def _get_client(self) -> httpx.AsyncClient:
@@ -104,24 +111,24 @@ class LLMClient:
             timeout=self.timeout,
         )
 
-    async def _make_request(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def _make_request(self, payload: Dict[str, Any], model: str) -> Dict[str, Any]:
+        """Делает запрос к указанной модели."""
         last_exception = None
         for attempt in range(self.max_retries + 1):
             start_time = time.time()
             try:
                 url = f"{self.base_url}/chat/completions"
-                print(f"[LLM DEBUG] POST URL: {url}")
-                logger.info(f"[LLM DEBUG] POST URL: {url}")
+                logger.info(f"[LLM DEBUG] POST URL: {url}, Model: {model}")
                 async with self._get_client() as client:
                     response = await client.post(
                         url,
                         headers=self.headers,
-                        json=payload,
+                        json={**payload, "model": model},
                     )
                     # Детальная обработка ошибок
                     if response.status_code >= 400:
                         error_text = response.text
-                        logger.error(f"[LLM] HTTP {response.status_code}: {error_text}")
+                        logger.error(f"[LLM] HTTP {response.status_code} (model: {model}): {error_text}")
                         raise HTTPException(
                             status_code=502,
                             detail=f"Ошибка нейросети (HTTP {response.status_code}): {error_text}"
@@ -131,7 +138,7 @@ class LLMClient:
                     elapsed = time.time() - start_time
                     usage = result.get("usage", {})
                     logger.info(
-                        f"[LLM] Model: {self.model}, "
+                        f"[LLM] Model: {model}, "
                         f"Attempt: {attempt + 1}, "
                         f"Time: {elapsed:.2f}s, "
                         f"Tokens: {usage.get('total_tokens', 0)}"
@@ -157,6 +164,35 @@ class LLMClient:
                 else:
                     raise
         raise last_exception
+
+    async def _make_request_with_fallback(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Пробует основную модель, затем фоллбэк-модели по очереди."""
+        # Сначала пробуем основную модель (Nemotron 550B)
+        try:
+            logger.info(f"[LLM] Trying primary model: {self.primary_model}")
+            result = await self._make_request(payload, self.primary_model)
+            logger.info(f"[LLM] SUCCESS with primary model: {self.primary_model}")
+            return result
+        except Exception as e:
+            logger.warning(f"[LLM] Primary model {self.primary_model} failed: {e}. Trying fallback models...")
+
+        # Пробуем фоллбэк-модели по очереди
+        for fallback_model in self.fallback_models:
+            try:
+                logger.info(f"[LLM] Trying fallback model: {fallback_model}")
+                result = await self._make_request(payload, fallback_model)
+                logger.info(f"[LLM] SUCCESS with fallback model: {fallback_model}")
+                return result
+            except Exception as e:
+                logger.warning(f"[LLM] Fallback model {fallback_model} failed: {e}. Trying next...")
+                continue
+
+        # Если все модели упали
+        logger.error("[LLM] All models (primary + fallbacks) failed!")
+        raise HTTPException(
+            status_code=502,
+            detail="Все доступные нейросети временно недоступны. Попробуйте позже."
+        )
 
     async def analyze_dish(self, text: str, image_bytes: Optional[bytes] = None,
                            servings: int = 2, cuisine: str = "Любая", 
@@ -188,14 +224,14 @@ class LLMClient:
         messages.append({"role": "user", "content": user_content})
 
         payload = {
-            "model": self.model,
+            "model": self.primary_model,  # будет перезаписан в _make_request
             "messages": messages,
             "temperature": 0.7,
             "max_tokens": 8000,
             "response_format": {"type": "json_object"},
         }
 
-        response = await self._make_request(payload)
+        response = await self._make_request_with_fallback(payload)
 
         assistant_message = response["choices"][0]["message"]["content"]
         try:
